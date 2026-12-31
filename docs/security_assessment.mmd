@@ -1,31 +1,31 @@
 flowchart LR
     subgraph Assets
-        A1["Public Edge & Frontend SPA (:8080)"]
-        A2["FastAPI Endpoints (/api/*, /admin/*)"]
-        A3["PostgreSQL (users, jobs, credit_ledger)"]
-        A4["Private Artifacts & Prompt Templates"]
-        A5["Repo & Container Images (CI/CD)"]
+        A1["Public Edge &amp; Frontend SPA<br/>(:8080)"]
+        A2["FastAPI Endpoints<br/>(/api/*, /admin/*)"]
+        A3["PostgreSQL<br/>(users, jobs, credit_ledger)"]
+        A4["Private Artifacts &amp;<br/>Prompt Templates"]
+        A5["Repo &amp; Container Images<br/>(CI/CD)"]
     end
 
     subgraph Threats
-        T1["High-rate scraping & dotfile/map probing"]
-        T2["IDOR, privilege escalation & HMAC tampering"]
-        T3["Cross-tenant data leak / ledger mutation"]
-        T4["Source/prompt leak & CVE/secret exposure"]
+        T1["High-rate scraping &amp;<br/>dotfile/map probing"]
+        T2["IDOR, privilege escalation &amp;<br/>HMAC tampering"]
+        T3["Cross-tenant data leak /<br/>ledger mutation"]
+        T4["Source/prompt leak &amp;<br/>CVE/secret exposure"]
     end
 
     subgraph Controls
-        C1["Nginx 10r/s + 2r/s limits, CSP/headers, /docs=404"]
-        C2["JWT RBAC, owner checks & HMAC UID/exp binding"]
-        C3["FORCE RLS + eduad_app NOBYPASSRLS + append-only trigger"]
-        C4["CI Gitleaks, dist/ bundle guard & Trivy CRITICAL/HIGH gate"]
+        C1["Nginx 10 r/s + 2 r/s limits,<br/>CSP/headers, /docs = 404"]
+        C2["JWT RBAC, owner checks &amp;<br/>HMAC UID/exp binding"]
+        C3["FORCE RLS + eduad_app NOBYPASSRLS<br/>+ append-only trigger"]
+        C4["CI Gitleaks, dist/ bundle guard &amp;<br/>Trivy CRITICAL/HIGH gate"]
     end
 
     subgraph Evidence
-        E1["scrape_test.py (31x 200, 89x 429) & agent_exposure_audit.py"]
-        E2["test_rls_idor.py (404 IDOR, 403 HMAC/RBAC, 0 RLS rows)"]
-        E3["reconcile_credits.py --dry-run (0 unrefunded) & k6 209.48ms p95"]
-        E4["GitHub Actions: Gitleaks/Trivy blocked CVEs -> green 39dd29b"]
+        E1["scrape_test.py (31× 200, 89× 429)<br/>&amp; agent_exposure_audit.py"]
+        E2["test_rls_idor.py<br/>(404 IDOR, 403 HMAC/RBAC)"]
+        E3["reconcile_credits.py --dry-run (0 unrefunded)<br/>&amp; test_rls_idor.py (0 RLS rows)"]
+        E4["GitHub Actions: Gitleaks/Trivy blocked<br/>CVEs → green 39dd29b"]
     end
 
     A1 --> T1 --> C1 --> E1
