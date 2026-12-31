@@ -1,0 +1,35 @@
+flowchart LR
+    subgraph Assets
+        A1["Public Edge & Frontend SPA (:8080)"]
+        A2["FastAPI Endpoints (/api/*, /admin/*)"]
+        A3["PostgreSQL (users, jobs, credit_ledger)"]
+        A4["Private Artifacts & Prompt Templates"]
+        A5["Repo & Container Images (CI/CD)"]
+    end
+
+    subgraph Threats
+        T1["High-rate scraping & dotfile/map probing"]
+        T2["IDOR, privilege escalation & HMAC tampering"]
+        T3["Cross-tenant data leak / ledger mutation"]
+        T4["Source/prompt leak & CVE/secret exposure"]
+    end
+
+    subgraph Controls
+        C1["Nginx 10r/s + 2r/s limits, CSP/headers, /docs=404"]
+        C2["JWT RBAC, owner checks & HMAC UID/exp binding"]
+        C3["FORCE RLS + eduad_app NOBYPASSRLS + append-only trigger"]
+        C4["CI Gitleaks, dist/ bundle guard & Trivy CRITICAL/HIGH gate"]
+    end
+
+    subgraph Evidence
+        E1["scrape_test.py (31x 200, 89x 429) & agent_exposure_audit.py"]
+        E2["test_rls_idor.py (404 IDOR, 403 HMAC/RBAC, 0 RLS rows)"]
+        E3["reconcile_credits.py --dry-run (0 unrefunded) & k6 209.48ms p95"]
+        E4["GitHub Actions: Gitleaks/Trivy blocked CVEs -> green 39dd29b"]
+    end
+
+    A1 --> T1 --> C1 --> E1
+    A2 --> T2 --> C2 --> E2
+    A3 --> T3 --> C3 --> E3
+    A4 --> T4
+    A5 --> T4 --> C4 --> E4

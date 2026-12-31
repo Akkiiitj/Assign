@@ -42,6 +42,13 @@ Total credits to refund:      0
 ```
 Against the live local test database, `scripts/reconcile_credits.py --dry-run` runs cleanly and reports `0` unrefunded `FAILED` jobs because the current worker already writes `RELEASE` on failure, while the same script identifies and atomically refunds the 312 historical failed jobs in the incident scenario.
 
+## Controls, Tests & Alerts That Prevent or Shorten This Incident
+- **Deployment control (Preventive):** `.github/workflows/devsecops.yml` enforces `VITE_API_BASE_URL=/api npm run build` and fails the CI build if `http://localhost`, `http://127.0.0.1`, or `*.map` files exist in `frontend/dist/`. Manual deploys from developer laptops are replaced by CI-gated releases.
+- **Automated verification (Preventive):** `security/agent_exposure_audit.py` inspects the live served JS bundle for leaked endpoints/secrets and can be run post-deploy to catch misconfigured API base URLs immediately.
+- **Monitoring & alerting (Detection < 5 min):** `FrontendApiTrafficDrop` in `monitoring/prometheus/alerts.yml` fires `critical` when `sum(rate(eduad_http_requests_total{status=~"2.."}[2m])) == 0` for 2 minutes—reducing detection time from **2h 20m** (WhatsApp report) to **under 5 minutes**.
+- **Accurate multi-worker telemetry:** Enabling `PROMETHEUS_MULTIPROC_DIR` in `api/main.py` prevents per-worker counter resets across the 2 Uvicorn workers so rate-based alerts remain reliable.
+- **Billing integrity safeguard:** Credits are only held via `RESERVE` (`SELECT ... FOR UPDATE`), finalized with `CAPTURE` (`0` delta) on worker success, and automatically returned via idempotent `RELEASE` (`ON CONFLICT (job_id, entry_type) DO NOTHING`) on enqueue or worker failure, backed by `scripts/reconcile_credits.py`.
+
 ## Corrective Actions
 | # | Action Item | Owner | Priority | Status |
 | :- | :--- | :--- | :--- | :--- |

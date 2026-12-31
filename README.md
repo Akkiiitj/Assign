@@ -39,15 +39,15 @@ See [docs/runbooks.md](docs/runbooks.md) for full incident response procedures (
 | Deliverable | Path | Purpose |
 | :--- | :--- | :--- |
 | Load test report (50-VU k6 + `psycopg_pool`) | [loadtest/RESULTS.md](loadtest/RESULTS.md) | Baseline vs. retested `209.48 ms` overall p95 (`268.38 ms` generate p95), `973` queued, `0` `5xx` |
-| Security findings register | [security/findings_register.md](security/findings_register.md) | Edge rate-limit, `/docs` 404, IDOR/RLS/HMAC checks, Gitleaks + Trivy CI verification (`39dd29b`) |
+| Security findings register | [security/findings_register.md](security/findings_register.md) | Attack surface, Asset→Threat→Control→Evidence map, IDOR/RLS/HMAC checks, CI gate policy (`39dd29b`) |
+| Security visual assessment | [docs/security_assessment.mmd](docs/security_assessment.mmd) | Mermaid Asset → Threat → Control → Evidence diagram (also rendered in findings register) |
 | Blameless postmortem | [docs/postmortem.md](docs/postmortem.md) | `localhost:8000` bundle outage, IST timeline, 312-job reconciliation plan, 6 corrective actions |
 | Credit reconciliation script | [scripts/reconcile_credits.py](scripts/reconcile_credits.py) | Idempotent `--dry-run` / `--apply` refund script for `FAILED` jobs missing `RELEASE`/`CAPTURE` |
 | Operations & incident runbooks | [docs/runbooks.md](docs/runbooks.md) | Setup, rollback, 4 alert playbooks, Alertmanager configuration, known boundaries |
 | AI browser agent exposure Q&A | [docs/ai_browser_agent.md](docs/ai_browser_agent.md) | Reconnaissance, access, extraction, and WAF capability analysis |
-| System architecture diagram | [docs/evidence/system_architecture.png](docs/evidence/system_architecture.png) | Visual topology ([Mermaid source](docs/architecture.mmd)) |
+| System architecture & trust boundaries | [docs/evidence/system_architecture.png](docs/evidence/system_architecture.png) | Visual topology + trust boundaries ([Mermaid source](docs/architecture.mmd)) |
 | Grafana dashboard screenshot | [docs/evidence/grafana_dashboard.png](docs/evidence/grafana_dashboard.png) | Live **EduAd Studio — Ops & Security Overview** panel capture |
 | Alert firing screenshots | [docs/evidence/alert_firing.png](docs/evidence/alert_firing.png), [docs/evidence/alert_frontend_drop_firing.png](docs/evidence/alert_frontend_drop_firing.png) | Prometheus / Alertmanager firing captures (`./scripts/fire_incident.sh` and `FrontendApiTrafficDrop`) |
-| Benchmark charts | [docs/evidence/benchmark_charts.png](docs/evidence/benchmark_charts.png) | Load test throughput and latency visual charts |
 | CI Gitleaks block screenshot | [docs/evidence/ci_gitleaks_blocked.png](docs/evidence/ci_gitleaks_blocked.png) | Gitleaks red X catching the dummy token in `scripts/fire_incident.sh` |
 | CI Trivy block screenshot | [docs/evidence/ci_trivy_blocked.png](docs/evidence/ci_trivy_blocked.png) | Trivy red X blocking 9 CVEs in `PyJWT` & `starlette` |
 | CI green run screenshot | [docs/evidence/ci_green.png](docs/evidence/ci_green.png) | All-green GitHub Actions run (`39dd29b`) |
