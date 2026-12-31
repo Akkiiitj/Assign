@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+node_modules/
+frontend/dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+loadtest/before_results.txt
+loadtest/after_results.txt
+loadtest/before_queue_peak.txt
+loadtest/after_queue_peak.txt

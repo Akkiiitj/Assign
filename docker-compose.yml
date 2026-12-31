@@ -1,0 +1,232 @@
+name: eduad-studio
+
+networks:
+  edge:
+    driver: bridge
+  app:
+    driver: bridge
+  internal:
+    driver: bridge
+    internal: true # No external internet egress for DB/Queue
+
+volumes:
+  pgdata:
+  redisdata:
+  artifacts:       # Private generated media volume (never mounted into Nginx)
+  promdata:
+  grafanadata:
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_USER: ${APP_DB_USER}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./infra/postgres/init-roles.sh:/docker-entrypoint-initdb.d/02-init-roles.sh:ro
+    networks:
+      - internal
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      sh -c 'redis-server
+      --requirepass "$${REDIS_PASSWORD}"
+      --appendonly yes
+      --maxmemory 128mb
+      --maxmemory-policy noeviction'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - redisdata:/data
+    networks:
+      - internal
+    mem_limit: 160m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD} ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: postgres
+      REDIS_HOST: redis
+      ARTIFACTS_DIR: /var/lib/eduad/artifacts
+      PROMETHEUS_MULTIPROC_DIR: /tmp/prom_multiproc
+    command:
+      - sh
+      - -c
+      - rm -rf /tmp/prom_multiproc && mkdir -p /tmp/prom_multiproc && exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers 2
+    volumes:
+      - artifacts:/var/lib/eduad/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - edge
+      - app
+      - internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()\""]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: postgres
+      REDIS_HOST: redis
+      ARTIFACTS_DIR: /var/lib/eduad/artifacts
+    volumes:
+      - artifacts:/var/lib/eduad/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - app
+      - internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+
+  edge:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${EDGE_HTTP_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - edge
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    networks:
+      - app
+      - internal
+    mem_limit: 256m
+
+  alertmanager:
+    profiles: ["monitoring"]
+    image: prom/alertmanager:v0.27.0
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    networks:
+      - internal
+    mem_limit: 64m
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:11.2.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - edge
+      - internal
+    mem_limit: 256m
+
+  k6:
+    profiles: ["loadtest"]
+    image: grafana/k6:0.53.0
+    command: ["run", "/scripts/k6_test.js"]
+    environment:
+      TARGET_URL: ${LOADTEST_TARGET_URL:-http://edge:8080}
+      TEST_EMAIL: ${LOADTEST_EMAIL:-alice@demo.local}
+      TEST_PASSWORD: ${LOADTEST_PASSWORD:-DemoPass123!}
+      TEST_USER_PREFIX: ${LOADTEST_USER_PREFIX:-}
+      TEST_USER_COUNT: ${LOADTEST_USER_COUNT:-1}
+    volumes:
+      - ./loadtest:/scripts:ro
+    depends_on:
+      edge:
+        condition: service_started
+      loadtest-edge:
+        condition: service_started
+    networks:
+      - edge
+    mem_limit: 256m
+
+  loadtest-edge:
+    profiles: ["loadtest"]
+    image: nginx:1.27-alpine
+    restart: "no"
+    volumes:
+      - ./infra/nginx/nginx.loadtest.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - edge
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m

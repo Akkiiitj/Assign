@@ -1,0 +1,76 @@
+groups:
+  - name: eduad_operational_alerts
+    interval: 10s
+    rules:
+      - alert: GenerateFailureSpike
+        expr: |
+          (
+            sum(rate(eduad_http_requests_total{path="/api/generate",status=~"5..|404"}[2m]))
+            /
+            clamp_min(sum(rate(eduad_http_requests_total{path="/api/generate"}[2m])), 0.001)
+          ) > 0.05
+          and
+          sum(rate(eduad_http_requests_total{path="/api/generate"}[2m])) > 0.05
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "High failure rate on /api/generate (>5%)"
+          description: "More than 5% of video generation requests are failing. Check the API and queue health."
+
+      - alert: QueueBacklogHigh
+        expr: eduad_queue_depth > 25
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Redis video job queue backlog above 25"
+          description: "Current queue depth is {{ $value }}. Check worker health and queue throughput."
+
+      - alert: ApiServiceDown
+        expr: up{job="api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "EduAd API target is down"
+          description: "Prometheus cannot scrape api:8000/metrics for more than one minute."
+
+  - name: eduad_security_alerts
+    interval: 10s
+    rules:
+      - alert: AuthFailureSpike
+        expr: sum(rate(eduad_auth_failures_total[2m])) by (reason) > 0.2
+        for: 1m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "Repeated auth/authz failures ({{ $labels.reason }})"
+          description: "Sustained failed logins, invalid tokens, signed URLs, or admin access attempts detected."
+
+      # Nginx limits the public API path to 10 req/s; this threshold remains reachable behind that limit.
+      - alert: AbnormalApiRequestVolume
+        expr: sum(rate(eduad_http_requests_total[1m])) > 8
+        for: 1m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "Abnormal API request rate (>8 req/s)"
+          description: "API traffic reached {{ $value | printf \"%.1f\" }} req/s. Check rate limiting and bot activity."
+
+      - alert: FrontendApiTrafficDrop
+        expr: |
+          (sum(rate(eduad_http_requests_total{status=~"2.."}[2m])) == 0)
+          or absent(eduad_http_requests_total{status=~"2.."})
+        for: 2m
+        labels:
+          severity: critical
+          incident: localhost_bundle_outage
+        annotations:
+          summary: "Zero successful API requests for 2m (possible frontend localhost:8000 misconfig)"
+          description: "No HTTP 2xx traffic has reached the API in 2 minutes. Check VITE_API_BASE_URL and edge routing."

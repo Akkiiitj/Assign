@@ -1,0 +1,95 @@
+name: DevSecOps Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-and-bundle-guards:
+    name: Secret Scan & Production Bundle Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks Secret Scan (blocking)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Frontend & Check for Localhost and Source Maps (blocking)
+        run: |
+          cd frontend
+          npm ci --ignore-scripts
+          VITE_API_BASE_URL=/api npm run build
+          if grep -rnE 'http://(localhost|127\.0\.0\.1)' dist/; then
+            echo "::error::Production bundle references localhost/127.0.0.1!"
+            exit 1
+          fi
+          if find dist -name '*.map' | grep -q .; then
+            echo "::error::Source maps found in production build!"
+            exit 1
+          fi
+
+  dependency-scan:
+    name: Python Dependency Audit (warning only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: pip-audit (api & worker)
+        continue-on-error: true
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip-audit -r api/requirements.txt -r worker/requirements.txt
+
+  container-scan:
+    name: Container Image Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API & Worker Images
+        run: |
+          docker build -t eduad-api:ci ./api
+          docker build -t eduad-worker:ci ./worker
+
+      - name: Trivy API Image (blocking on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: eduad-api:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Trivy Worker Image (blocking on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: eduad-worker:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Trivy API Image (MEDIUM findings, warning only)
+        uses: aquasecurity/trivy-action@0.28.0
+        continue-on-error: true
+        with:
+          image-ref: eduad-api:ci
+          severity: MEDIUM
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Trivy Worker Image (MEDIUM findings, warning only)
+        uses: aquasecurity/trivy-action@0.28.0
+        continue-on-error: true
+        with:
+          image-ref: eduad-worker:ci
+          severity: MEDIUM
+          ignore-unfixed: true
+          exit-code: "1"
