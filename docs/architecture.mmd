@@ -1,0 +1,12 @@
+flowchart LR
+    User["User / Browser"] -->|"HTTPS / HTTP :8080\n(Cloudflare Free WAF in Prod;\nNginx Edge locally)"| Edge["Nginx Edge\n(Static SPA, Security Headers,\nRate Limiting, /docs=404)"]
+    Edge -->|"/api/* (bridge: edge)"| API["FastAPI API (2 Uvicorn Workers)\npsycopg_pool + JWT + HMAC\nPROMETHEUS_MULTIPROC_DIR"]
+    API -->|"internal network\neduad_app (RLS + Ledger)"| PG[("PostgreSQL 16\nRLS + Append-Only\ncredit_ledger")]
+    API -->|"internal network\nRQ enqueue"| Redis[("Redis 7\nvideo_jobs queue")]
+    Worker["RQ Worker(s)\n(no-new-privileges, cap_drop ALL)"] -->|"internal network\nRQ dequeue"| Redis
+    Worker -->|"internal network\nCAPTURE / RELEASE"| PG
+    Worker -->|"Shared volume"| Artifacts[("Private Artifacts\nVolume")]
+    API -->|"HMAC signed download"| Artifacts
+    Prom["Prometheus (:9090)"] -->|"/metrics scrape"| API
+    Prom -->|"Alert rules"| AM["Alertmanager"]
+    Grafana["Grafana (:3001)"] -->|"PromQL"| Prom

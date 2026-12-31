@@ -1,26 +1,80 @@
 # EduAd Studio Lite
 
-Milestones 1 and 2 provide the PostgreSQL and Redis core, tenant-scoped FastAPI service, RQ worker, and one-page React frontend behind Nginx. The worker currently produces a synthetic JSON artifact to demonstrate the job and credit lifecycle.
+EduAd Studio Lite is a tenant-scoped, credit-backed asynchronous video ad generation platform built with FastAPI, RQ workers, PostgreSQL (with Row-Level Security and an append-only credit ledger), Redis, a React SPA behind an Nginx edge proxy, Prometheus/Alertmanager/Grafana observability, and a blocking DevSecOps GitHub Actions pipeline.
 
-## Run locally
+## Architecture & Trust Boundaries
 
-1. Copy `.env.example` to `.env` and replace every `CHANGE_ME_...` value with a strong local secret.
-2. Start the stack with `docker compose up -d --build`.
-3. Open <http://localhost:8080> and sign in with `alice@demo.local` / `DemoPass123!`.
-4. Submit a job. The account starts with 100 demo credits; each job reserves the configured `GENERATION_CREDIT_COST` and releases the reservation if the job cannot complete.
+![EduAd Studio System Architecture](docs/evidence/system_architecture.png)
 
-The API, worker, and edge images build from the Compose command. PostgreSQL and Redis have no host port bindings; Nginx listens on the loopback interface using `EDGE_HTTP_PORT`.
+- **Mermaid source:** [docs/architecture.mmd](docs/architecture.mmd)
+- **Network segmentation (`docker-compose.yml`):** `postgres` and `redis` live on an `internal: true` Docker network with no host port bindings; only `edge` (`:8080`), `prometheus` (`:9090`), and `grafana` (`:3001`) bind to loopback (`127.0.0.1`).
+- **Tenant & credit boundary:** FastAPI and RQ workers connect as the least-privilege `eduad_app` role (`NOBYPASSRLS`, no `UPDATE`/`DELETE` on `credit_ledger`) using transaction-scoped `set_config('app.current_user_id', ..., true)` and `SELECT ... FOR UPDATE` + `ON CONFLICT` idempotency.
 
-The demo accounts and passwords are for local development only. PostgreSQL initialization scripts run only when the `pgdata` volume is first created. To initialize a clean local database, stop the stack and remove its database volume before starting it again.
+## Setup & Rollback
 
-## Monitoring
+### Local Setup
 
-Start Prometheus, Alertmanager, and Grafana with `docker compose --profile monitoring up -d --build`. Prometheus is at <http://localhost:9090>, Grafana is at <http://localhost:3001>, and the provisioned dashboard is **EduAd Studio — Ops & Security Overview**. Run `./scripts/fire_incident.sh` to generate sustained invalid-token traffic and observe the security alerts. See [docs/runbooks.md](docs/runbooks.md) for notification setup and incident steps.
+```sh
+cp .env.example .env
+# Replace every CHANGE_ME_... placeholder in .env with strong local secrets
+docker compose up -d --build
+```
 
-## Load test
+Verify:
+- App & Edge Proxy: <http://127.0.0.1:8080> (demo user: `alice@demo.local` / `DemoPass123!`)
+- Monitoring profile (`docker compose --profile monitoring up -d --build`): <http://127.0.0.1:9090/alerts> (Prometheus) and <http://127.0.0.1:3001> (Grafana — **EduAd Studio — Ops & Security Overview**)
 
-Run `./loadtest/run_phase.sh before` then `./loadtest/run_phase.sh after`. The scripts save measured k6 output and peak queue depth in `loadtest/`; fill in [loadtest/RESULTS.md](loadtest/RESULTS.md) from those files. The tuned run uses an internal benchmark proxy that is not exposed to the host and should not be used as a production edge.
+### Rollback
 
-## Security checks
+```sh
+git checkout <previous-good-tag-or-commit>
+docker compose up -d --build api worker edge
+docker compose exec -T -e BASE_URL=http://edge:8080 api python - < security/test_rls_idor.py
+```
 
-Run the tenant/RLS check with `docker compose exec -T -e BASE_URL=http://127.0.0.1:8000 api python - < security/test_rls_idor.py`, then run `python3 security/scrape_test.py` and `python3 security/agent_exposure_audit.py` from the host. Results and remaining trust-boundary notes are recorded in [security/findings_register.md](security/findings_register.md). The DevSecOps workflow scans secrets, the production frontend bundle, Python dependencies, and API/worker images on pushes to `main` and pull requests.
+See [docs/runbooks.md](docs/runbooks.md) for full incident response procedures (`FrontendApiTrafficDrop`, `AuthFailureSpike`, `AbnormalApiRequestVolume`, `QueueBacklogHigh`) and Slack/PagerDuty secret-file wiring.
+
+## Evidence Index
+
+| Deliverable | Path | Purpose |
+| :--- | :--- | :--- |
+| Load test report (50-VU k6 + `psycopg_pool`) | [loadtest/RESULTS.md](loadtest/RESULTS.md) | Baseline vs. retested `209.48 ms` overall p95 (`268.38 ms` generate p95), `973` queued, `0` `5xx` |
+| Security findings register | [security/findings_register.md](security/findings_register.md) | Edge rate-limit, `/docs` 404, IDOR/RLS/HMAC checks, Gitleaks + Trivy CI verification (`39dd29b`) |
+| Blameless postmortem | [docs/postmortem.md](docs/postmortem.md) | `localhost:8000` bundle outage, IST timeline, 312-job reconciliation plan, 6 corrective actions |
+| Credit reconciliation script | [scripts/reconcile_credits.py](scripts/reconcile_credits.py) | Idempotent `--dry-run` / `--apply` refund script for `FAILED` jobs missing `RELEASE`/`CAPTURE` |
+| Operations & incident runbooks | [docs/runbooks.md](docs/runbooks.md) | Setup, rollback, 4 alert playbooks, Alertmanager configuration, known boundaries |
+| AI browser agent exposure Q&A | [docs/ai_browser_agent.md](docs/ai_browser_agent.md) | Reconnaissance, access, extraction, and WAF capability analysis |
+| System architecture diagram | [docs/evidence/system_architecture.png](docs/evidence/system_architecture.png) | Visual topology ([Mermaid source](docs/architecture.mmd)) |
+| Grafana dashboard screenshot | [docs/evidence/grafana_dashboard.png](docs/evidence/grafana_dashboard.png) | Live **EduAd Studio — Ops & Security Overview** panel capture |
+| Alert firing screenshot | [docs/evidence/alert_firing.png](docs/evidence/alert_frontend_drop_firing.png) [docs/evidence/alert_frontend_drop_firing.png](docs/evidence/alert_firing.png) | Prometheus / Alertmanager firing capture from `./scripts/fire_incident.sh` |
+
+## Load Test & Security Verification Commands
+
+```sh
+# Load test (baseline + isolated benchmark proxy)
+./loadtest/run_phase.sh before
+./loadtest/run_phase.sh after
+
+# Security & tenant isolation checks
+docker compose exec -T -e BASE_URL=http://127.0.0.1:8000 api python - < security/test_rls_idor.py
+python3 security/scrape_test.py
+python3 security/agent_exposure_audit.py
+
+# Credit reconciliation audit (read-only)
+docker compose exec -T api python - --dry-run < scripts/reconcile_credits.py
+```
+
+## Known Limitations
+
+1. **Local edge vs. Cloudflare Free WAF:** Local Compose enforces rate limiting and security headers on Nginx only; Cloudflare Free WAF / Bot Fight Mode is a production-deployment target and is not deployed locally.
+2. **Shared `eduad_app` RLS boundary:** PostgreSQL Row-Level Security relies on transaction-local session settings (`set_config(..., true)`) controlled by the shared `eduad_app` role, so it protects against missed tenant filters in trusted application code, not compromised application DB credentials or SQL injection.
+
+## AI-Tool Disclosure
+
+- **AI tools used:** Antigravity / Gemini coding assistant.
+- **What AI helped draft/debug:** Initial scaffolding for FastAPI endpoints, Nginx config, Prometheus alert rules, k6/security test scripts, and Markdown runbook/postmortem drafts.
+- **Independently verified and executed by the author:**
+  - Executed the 50-VU `k6` load tests and verified the `psycopg_pool` retest (`209.48 ms` overall p95, `268.38 ms` generate p95, `973` queued `202` jobs, `0` `5xx`, `1,996/1,996` checks, peak queue depth `968`).
+  - Discovered and verified the 2-worker `prometheus_client` counter-reset issue and fixed multiprocess aggregation via `PROMETHEUS_MULTIPROC_DIR`.
+  - Executed `security/test_rls_idor.py`, `security/scrape_test.py`, and `security/agent_exposure_audit.py` against the live Docker Compose stack.
+  - Verified GitHub Actions CI gates (`.github/workflows/devsecops.yml`), resolving the Gitleaks allowlist for `scripts/fire_incident.sh` and upgrading `PyJWT>=2.14.0` and `fastapi>=0.137.2` after Trivy blocked 9 CVEs (green commit `39dd29b`).

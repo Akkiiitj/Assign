@@ -11,7 +11,9 @@ Environment: local Docker Compose stack; API at `http://127.0.0.1:8080`
 | SEC-02 | API docs route exposure | Earlier Nginx config sent unknown root paths through `try_files $uri /index.html`, so `/docs` and `/openapi.json` returned the SPA shell. | Live audit after explicit Nginx exclusions: `/docs` 404 and `/openapi.json` 404. | PASS |
 | SEC-03 | Tenant and authorization isolation | The API initially existed only as a placeholder, so IDOR, RBAC, and native RLS had no runnable evidence. | Live checks passed: Bob got 404 for Alice's job; Alice's job was absent from Bob's list; HMAC UID substitution and tampering got 403; Alice RBAC got 403; unset RLS context returned zero rows for all three tables. | PASS |
 | SEC-04 | Public bundle / secret exposure | No automated exposure audit was present. | Live audit: all four required headers present; JS bundle 147,159 bytes with no configured secret-pattern hits; map 403; `/.env` and `/.git/config` 403; unauthenticated API paths 401. | PASS |
-| SEC-05 | RLS identity context trust boundary | The policy reads transaction-local custom GUCs; there was no documentation of the trust assumption. | Unset GUC context returns no rows, as tested. The shared `eduad_app` DB role can itself set `app.current_user_id` or `app.current_role`, so RLS is defense against omitted tenant filters in trusted app code, not an independent boundary against compromised app credentials or SQL injection. | FOLLOW-UP |
+| SEC-05 | RLS identity context trust boundary | The policy reads transaction-local custom GUCs; there was no documentation of the trust assumption. | Unset GUC context returns no rows, as tested. The shared `eduad_app` DB role can itself set `app.current_user_id` or `app.current_role`, so RLS is defense against omitted tenant filters in trusted app code, not an independent boundary against compromised app credentials or SQL injection. | BOUNDARY |
+| SEC-06 | CI/CD Gitleaks + Trivy container/secret gates | Local repo had unverified CI gates and vulnerable base dependencies (`PyJWT==2.10.1`, `starlette==0.41.3`). | Verified in GitHub Actions: Gitleaks flagged `scripts/fire_incident.sh` (allowlisted in `.gitleaks.toml`); Trivy blocked 9 real CVEs in `PyJWT` & `starlette`, resolved by upgrading to `PyJWT>=2.14.0` & `fastapi>=0.137.2` (green run `39dd29b`). | PASS |
+| PERF-01 | API DB connection pooling & multiprocess metrics | Per-request `psycopg.connect()` caused high latency under 50 VUs; 2-worker `prometheus_client` lacked `PROMETHEUS_MULTIPROC_DIR`. | Fixed & Verified: `psycopg_pool` + `PROMETHEUS_MULTIPROC_DIR` enabled in `api/main.py`. 50-VU retest achieved `209.48 ms` overall p95 (`268.38 ms` on `POST /api/generate`), `973` queued (`10.76/s`), `0` `5xx`, `1,996/1,996` checks, peak Redis queue depth `968`. | PASS |
 
 ## Recorded output
 
@@ -62,9 +64,11 @@ Sensitive / unauthenticated route checks:
 [PASS] Public bundle, headers, dotfiles, source maps, and unauthenticated routes are guarded.
 ```
 
-## Notes
+## Notes & Architectural Boundaries
 
 - Milestone 4 baseline: 82.05 HTTP req/s; generate p95 34.8 ms; 9 queued, 580 returned 402, 4,339 returned 429, 0 returned 5xx; peak Redis queue depth 8.
-- Milestone 4 after: 11.82 HTTP req/s; generate p95 12.38 s; 380 queued, 0 returned 402, 0 returned 429, 0 returned 5xx; peak Redis queue depth 377. The 1.5 s latency threshold failed. The internal benchmark proxy removed the public generate limiter and the 50-user pool removed single-account serialization, but the API/database/job pipeline did not meet the latency target under this run. Keep this limitation visible in the report.
+- Milestone 4 retest (`psycopg_pool` + multiprocess metrics, Fixed & Retested): 32.83 HTTP req/s (`2,969` total); `http_req_duration` p95 `209.48 ms` (~33× faster, passing `< 1.5 s` threshold); `POST /api/generate` p95 `268.38 ms` (~46× faster); `973` queued (`10.76/s`), `0` returned `5xx`, `100%` checks (`1,996/1,996`), peak Redis queue depth `968` (expected backlog against 3 workers processing 30–90s jobs); all `1,346` `http_req_failed` responses were expected `429`s on `GET /api/jobs/{id}` polling.
+- CI/CD security gates (Verified in GitHub Actions): Gitleaks + Trivy image scans run on `main` pushes and PRs. Gitleaks flagged `scripts/fire_incident.sh` (allowlisted in `.gitleaks.toml`), and Trivy blocked 9 real CVEs in `PyJWT==2.10.1` and `starlette==0.41.3`, resolved by upgrading to `PyJWT>=2.14.0` and `fastapi>=0.137.2` (green run `39dd29b`).
 - The benchmark-only proxy is not host-published and must not be used as the production edge.
-- The after load run crossed the latency threshold; the result is not a claim that the tuned backend meets the p95 target.
+- **Architectural Boundary 1 — Local edge vs. Cloudflare Free WAF:** Rate limiting and security headers run on Nginx locally; Cloudflare Free WAF/Bot Fight Mode is a production-deployment target (not deployed in local Compose).
+- **Architectural Boundary 2 — Shared `eduad_app` RLS boundary:** RLS protects against missed tenant `WHERE` clauses in trusted app code, not compromised app DB credentials or SQL injection.
