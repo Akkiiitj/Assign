@@ -1,0 +1,8 @@
+title = "EduAd Studio Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Intentional invalid bearer token used to trigger AuthFailureSpike alert"
+paths = ['''^scripts/fire_incident\.sh$''']
