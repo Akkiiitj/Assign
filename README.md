@@ -46,7 +46,12 @@ See [docs/runbooks.md](docs/runbooks.md) for full incident response procedures (
 | AI browser agent exposure Q&A | [docs/ai_browser_agent.md](docs/ai_browser_agent.md) | Reconnaissance, access, extraction, and WAF capability analysis |
 | System architecture diagram | [docs/evidence/system_architecture.png](docs/evidence/system_architecture.png) | Visual topology ([Mermaid source](docs/architecture.mmd)) |
 | Grafana dashboard screenshot | [docs/evidence/grafana_dashboard.png](docs/evidence/grafana_dashboard.png) | Live **EduAd Studio — Ops & Security Overview** panel capture |
-| Alert firing screenshot | [docs/evidence/alert_firing.png](docs/evidence/alert_frontend_drop_firing.png) [docs/evidence/alert_frontend_drop_firing.png](docs/evidence/alert_firing.png) | Prometheus / Alertmanager firing capture from `./scripts/fire_incident.sh` |
+| Alert firing screenshots | [docs/evidence/alert_firing.png](docs/evidence/alert_firing.png), [docs/evidence/alert_frontend_drop_firing.png](docs/evidence/alert_frontend_drop_firing.png) | Prometheus / Alertmanager firing captures (`./scripts/fire_incident.sh` and `FrontendApiTrafficDrop`) |
+| Benchmark charts | [docs/evidence/benchmark_charts.png](docs/evidence/benchmark_charts.png) | Load test throughput and latency visual charts |
+| CI Gitleaks block screenshot | [docs/evidence/ci_gitleaks_blocked.png](docs/evidence/ci_gitleaks_blocked.png) | Gitleaks red X catching the dummy token in `scripts/fire_incident.sh` |
+| CI Trivy block screenshot | [docs/evidence/ci_trivy_blocked.png](docs/evidence/ci_trivy_blocked.png) | Trivy red X blocking 9 CVEs in `PyJWT` & `starlette` |
+| CI green run screenshot | [docs/evidence/ci_green.png](docs/evidence/ci_green.png) | All-green GitHub Actions run (`39dd29b`) |
+| Reconciliation dry-run screenshot | [docs/evidence/reconcile_dry_run.png](docs/evidence/reconcile_dry_run.png) | `scripts/reconcile_credits.py --dry-run` output (0 unrefunded jobs) |
 
 ## Load Test & Security Verification Commands
 
@@ -56,7 +61,7 @@ See [docs/runbooks.md](docs/runbooks.md) for full incident response procedures (
 ./loadtest/run_phase.sh after
 
 # Security & tenant isolation checks
-docker compose exec -T -e BASE_URL=http://127.0.0.1:8000 api python - < security/test_rls_idor.py
+docker compose exec -T -e BASE_URL=http://edge:8080 api python - < security/test_rls_idor.py
 python3 security/scrape_test.py
 python3 security/agent_exposure_audit.py
 
